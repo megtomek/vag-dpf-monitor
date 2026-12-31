@@ -2,6 +2,12 @@
 
 Wersje wskazują źródła w GitHubie. Nie oznaczają automatycznego wgrania na urządzenie.
 
+## Niewydane — obserwacje regeneracji, 31.12.2026
+
+- Do CSV dodano świeże odczyty ciśnienia różnicowego DPF i RPM oraz znaczniki resetu dystansu, spadku obu odczytów sadzy i fazę termiczną.
+- HIST i status WWW pokazują obserwacje, bez zmiany szacowanego alarmu. Opcjonalny, wersjonowany dodatek NVS zachowuje zgodność historycznych zdarzeń i TEST.
+- Bez nowych żądań ECU, zmian pinów, progów, flashowania ani publikacji surowych logów. Wdrożenie i weryfikacja sprzętowa nadal oczekują.
+
 ## Niewydane — przegląd pochodzenia i historii, 21.11.2026
 
 - Przejrzano zdalną historię/tagi, historyczne bloby i ZIP, grafiki oraz metadane Issues/PR/Releases. Wynik i nierozstrzygnięte kwestie: docs/PROVENANCE_REVIEW_2026-11-21.md.

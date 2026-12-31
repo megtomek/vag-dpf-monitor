@@ -12,7 +12,7 @@ CJCD: SW 03L906018SJ/9977, HW 03L906018JL/H25, ODX EV_ECM20TDI01103L906018SJ/003
 |---|---|---|---|---|
 | Sadza obliczona | 114F | U16 BE / 100 → g | 17,14 g vs 17,13 g OBDeleven; spadek w naturalnym zdarzeniu. Pełna skala niezwalidowana | DPF, pasek 0–24 g, WWW, zapis, trend obserwacyjny |
 | Sadza zmierzona | 114E | S16 BE / 100 → g | 16,77 g zgodnie z OBDeleven; spadek w zdarzeniu. Interpretacja wartości ujemnych wymaga pomiaru | FILTR, WWW, zapis, trend obserwacyjny |
-| Różnica ciśnień DPF | 14F5 | U16 BE → hPa; /10 → kPa | 13 hPa zgodnie z OBDeleven; brak pełnej walidacji charakterystyki | FILTR/WWW jako kPa; nie decyduje o alarmie |
+| Różnica ciśnień DPF | 14F5 | U16 BE → hPa; /10 → kPa | 13 hPa zgodnie z OBDeleven; brak pełnej walidacji charakterystyki | FILTR/WWW jako kPa; kontekst zdarzenia/przejazdu jako hPa dla zgodnego CALID; nie decyduje o alarmie |
 | Dystans od regeneracji | 1156 | Dokładnie 4 bajty U32 BE metrów /1000 → km | 0003CD12=249106 m zgodne z późniejszym zrzutem; nie jednoczesny pomiar. Po zdarzeniu 26 m; 28.10 odczyt 200,766 km | FILTR/WWW 0,1 km, rozszerzony zapis 0,001 km; wymaga zgodnego CALID. Przyrost/reset do dalszej oceny |
 | Czujnik temperatury spalin 3 (EGT3) | 11B2 | Dokładnie 2 bajty U16 BE: (raw−2731)/10 → °C | Pasywne przechwycenie OBDeleven: 0E6A=95,9°C. Naturalne zdarzenie do 638,7°C. Nie ustalono fizycznego miejsca czujnika ani dokładności pełnej skali | TEMP, alarm szacowany, rejestrator; wymaga zgodnego CALID |
 | Kandydat temperatury opisany dawniej jako turbo | 10FB | (U16 BE−2731)/10 → °C, wzór kandydata | ECU odpowiada; znaczenie fizyczne i zgodność kanału niepotwierdzone | Diagnostyka; nie przedstawiać jako ustalonej temperatury turbosprężarki |
@@ -34,7 +34,7 @@ A/B oznaczają kolejne bajty danych; w PID 78/7A/7C/8B A jest maską obsługi p�
 | Napięcie zasilania ECU | 42 | Dokładnie 2 bajty: (256A+B)/1000 V | 28.10 odpowiedź 11,54 V; UI/WWW i ekran potwierdzone. Bez porównania z multimetrem; nie jest bezpośrednim pomiarem klem |
 | Ciśnienie w kolektorze MAP | 0B | A kPa absolutnego | Odpowiedzi np. 98 kPa w logach; tło diagnostyczne / wejście wyliczanego doładowania, nie alarmu |
 | Ciśnienie atmosferyczne BARO | 33 | A kPa absolutnego | Odpowiedzi np. 98 kPa; tło diagnostyczne. Aktualizacja wewnętrzna przy pominiętym sensorze jest przedmiotem draft PR #6 |
-| Obroty | 0C | (256A+B)/4 obr./min | Dekoder i sensor wewnętrzny; brak tutaj osobnego potwierdzenia porównawczego. Obsługa braku sensora: PR #6 |
+| Obroty | 0C | (256A+B)/4 obr./min | Dekoder i sensor; brak tutaj osobnego potwierdzenia porównawczego. Kontekst zdarzenia/przejazdu przy dopasowanym CALID; nie decyduje o alarmie |
 | Temperatura płynu | 05 | A−40 °C | Dekoder i sensor wewnętrzny; brak tutaj osobnego potwierdzenia porównawczego. Obsługa braku sensora: PR #6 |
 | EGT 1–4 | 78 | Pola wskazane A; każda para U16/10−40 °C | W zachowanych próbach CJCD brak odpowiedzi. Obecne EGT3 pochodzi z DID 11B2, nie z tego PID |
 | Różnica ciśnień DPF, fallback | 7A | A bit0; S16(B,C)/100 kPa | W zachowanych próbach brak odpowiedzi; nie mylić z działającym 14F5 |
