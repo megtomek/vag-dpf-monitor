@@ -5,6 +5,7 @@
 #include <array>
 #include <atomic>
 #include <mutex>
+#include "regen_observation.h"
 
 namespace esphome::dpf_log_archive {
 class EventRecorder : public Component, public web_server_idf::AsyncWebHandler {
@@ -12,6 +13,7 @@ class EventRecorder : public Component, public web_server_idf::AsyncWebHandler {
   void setup() override;
   void loop() override;
   void record_did(uint16_t did, const uint8_t *data, size_t length);
+  void record_rpm_q4(uint16_t raw);
   void record_alarm(uint32_t now, bool valid, bool active, uint8_t cause=0);
   void set_demo(bool enabled);
   const char *alarm_observation() const;
@@ -20,6 +22,9 @@ class EventRecorder : public Component, public web_server_idf::AsyncWebHandler {
   uint32_t stored_event_count() const { return stored_event_count_; }
   uint32_t last_saved_duration_s() const { return last_saved_duration_s_; }
   uint32_t last_saved_reason() const { return last_saved_reason_; }
+  bool last_reset_observed() const { return last_observation_.reset_seen(); }
+  bool last_soot_drop_observed() const { return last_observation_.soot_drop_seen(); }
+  ObservationPhase recording_phase() const { return live_phase_; }
   bool recording() const { return active_; }
   bool saved_event_interrupted() const { return last_saved_reason_==1 && last_saved_boot_!=boot_; }
   bool canHandle(web_server_idf::AsyncWebServerRequest *request) const override;
@@ -45,6 +50,23 @@ class EventRecorder : public Component, public web_server_idf::AsyncWebHandler {
     AlarmChange changes[CHANGES];
   };
   Evidence *evidence_{nullptr};
+  // Separate optional context sidecar: v1 Event and v2 Evidence stay byte-for-byte compatible.
+  struct ContextRow { uint16_t pressure_hpa, rpm_q4; uint8_t valid, reserved; };
+  static constexpr uint32_t CONTEXT_MAGIC=0x44504643;
+  struct Context { uint32_t magic, sequence, boot, count; ContextRow rows[LIMIT]; };
+  Context *context_{nullptr};
+  std::array<ContextRow,PRE> pre_context_{};
+  uint16_t pressure_hpa_{0}, rpm_q4_{0};
+  uint32_t pressure_ms_{0}, rpm_ms_{0};
+  bool pressure_seen_{false}, rpm_seen_{false};
+  RegenObservation last_observation_{}, live_observation_{};
+  ObservationPhase live_phase_{ObservationPhase::UNAVAILABLE};
+  ContextRow make_context_row_(uint32_t now) const;
+  bool load_context_(const Event &saved, Context *context);
+  static ObservationSample observation_sample_(const Row &r, const EvidenceRow &x);
+  static RegenObservation summarize_(const Event &saved, const Evidence &details);
+  static size_t append_observation_(char *text, size_t capacity, const ContextRow &context,
+                                    const ObservationResult &observation);
   std::array<EvidenceRow,PRE> pre_evidence_{};
   std::array<AlarmChange,CHANGES> alarm_changes_{};
   size_t alarm_head_{0}, alarm_count_{0};
@@ -61,7 +83,7 @@ class EventRecorder : public Component, public web_server_idf::AsyncWebHandler {
   bool seen_[CHANNELS]{}, active_{false}, hot_{false}, cooling_{false};
   uint32_t tick_{0}, checkpoint_{0}, hot_since_{0}, cool_since_{0}, boot_{0}, sequence_{0};
   nvs_handle_t nvs_{0};
-  struct TripRow { Row row; bool ecu_link; EvidenceRow evidence; };
+  struct TripRow { Row row; bool ecu_link; EvidenceRow evidence; ContextRow context; };
   std::array<TripRow,120> trip_{};
   size_t trip_head_{0}, trip_count_{0};
   bool ecu_link_{false};

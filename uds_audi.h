@@ -1345,6 +1345,14 @@ const bool complete_data_response =
     (current_obd_pid_ == 0x78 && obd_response_.size() >= 11) ||
     (current_obd_pid_ == 0x8B && obd_response_.size() >= 9);
 if (complete_data_response) mark_obd_pid_response_(current_obd_pid_);
+// Record the existing standard RPM response; no new query is introduced.
+if (current_obd_pid_ == 0x0C && obd_response_.size() == 4 &&
+    cjcd_core_enabled() && cjcd_calibration_match_ == CjcdCalibrationMatch::MATCHED &&
+    esphome::dpf_log_archive::event_recorder != nullptr) {
+  esphome::dpf_log_archive::event_recorder->record_rpm_q4(
+      (uint16_t(obd_response_[2]) << 8) | obd_response_[3]);
+}
+
 if (current_obd_pid_ == 0x0C && obd_response_.size() >= 4 && engine_rpm_ != nullptr) {
 const float rpm = ((static_cast<uint16_t>(obd_response_[2]) << 8) | obd_response_[3]) / 4.0f;
 obd_rpm_seen_ = true;

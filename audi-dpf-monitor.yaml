@@ -615,7 +615,15 @@ interval:
                   "%lu min", static_cast<unsigned long>((recorder->last_saved_duration_s() + 30) / 60));
               history_status_text = "BRAK ZAPISANYCH ZDARZEŃ";
               if (recorder != nullptr && recorder->recording()) {
-                history_status_text = "TRWA ZAPIS — DANE SZACOWANE";
+                using Phase = esphome::dpf_log_archive::ObservationPhase;
+                switch (recorder->recording_phase()) {
+                  case Phase::BEFORE_ALARM: history_status_text = "ZAPIS — PRZED ALARMEM"; break;
+                  case Phase::HOT_ALARM: history_status_text = "ZAPIS — ALARM SZACOWANY"; break;
+                  case Phase::AFTER_RESET_HOT: history_status_text = "RESET DYSTANSU — NADAL GORĄCY"; break;
+                  case Phase::COOLING: history_status_text = "ZAPIS — SCHŁADZANIE"; break;
+                  case Phase::AFTER_ALARM: history_status_text = "ZAPIS — PO ALARMIE"; break;
+                  default: history_status_text = "ZAPIS — BRAK OCENY"; break;
+                }
               } else if (stored != 0) {
                 switch (recorder->last_saved_reason()) {
                   case 1: history_status_text = recorder->saved_event_interrupted()
@@ -625,6 +633,19 @@ interval:
                   case 4: history_status_text = "OSIĄGNIĘTO LIMIT ZAPISU"; break;
                   default: history_status_text = "NIEZNANY STAN ZAPISU"; break;
                 }
+              }
+              // Markers refer to the latest committed observation, not an ECU-confirmed cycle.
+              const char *footer = "Pamięć: 2 zapisy; czas zawiera rozgrzewanie.";
+              if (stored != 0 && recorder != nullptr) {
+                if (recorder->last_reset_observed() && recorder->last_soot_drop_observed())
+                  footer = "Zaobserwowano: reset dystansu i spadek sadzy";
+                else if (recorder->last_reset_observed()) footer = "Zaobserwowano: reset dystansu";
+                else if (recorder->last_soot_drop_observed()) footer = "Zaobserwowano: spadek obu odczytów sadzy";
+              }
+              static std::string previous_history_footer;
+              if (previous_history_footer != footer) {
+                previous_history_footer = footer;
+                lv_label_set_text(id(regen_history_footer_label), footer);
               }
             }
             // Nie unieważniaj obszarów LVGL co sekundę, jeśli dane historii
