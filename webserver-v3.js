@@ -40,7 +40,58 @@ var e=globalThis,t=e.ShadowRoot&&(e.ShadyCSS===void 0||e.ShadyCSS.nativeShadow)&
     const refresh = document.createElement('button'); refresh.className = 'dpf-log-download'; refresh.textContent = 'Sprawdź zapisane zdarzenie';
     refresh.onclick = async () => { try { const r = await fetch('/dpf/event-status'); status.textContent = await r.text(); } catch (_) { status.textContent = 'Brak połączenia'; } };
     const link = document.createElement('a'); link.className = 'dpf-log-download';
-    link.href = '/dpf/event.csv'; link.download = 'monitor-dpf-event.csv'; link.textContent = 'Pobierz zdarzenie DPF CSV';
+    link.href = '/dpf/event.csv'; link.download = 'monitor-dpf-event.csv'; link.textContent = 'Pobierz ostatnie zdarzenie DPF CSV';
+    const archive = document.createElement('select'); archive.setAttribute('aria-label','Zapisane zdarzenia DPF'); archive.disabled = true;
+    const archiveStatus = document.createElement('span'); archiveStatus.textContent = 'Archiwum: odśwież listę';
+    const archiveRefresh = document.createElement('button'); archiveRefresh.className = 'dpf-log-download'; archiveRefresh.textContent = 'Odśwież archiwum DPF';
+    const archiveDownload = document.createElement('a'); archiveDownload.className = 'dpf-log-download'; archiveDownload.textContent = 'Pobierz wybrane CSV'; archiveDownload.hidden = true;
+    const validSequence = value => Number.isInteger(value) && value > 0 && value <= 4294967295;
+    const updateArchiveLink = () => {
+      const sequence = Number(archive.value);
+      archiveDownload.hidden = !validSequence(sequence);
+      archiveDownload.style.display = archiveDownload.hidden ? 'none' : '';
+      if (validSequence(sequence)) {
+        archiveDownload.href = '/dpf/events/' + sequence + '.csv';
+        archiveDownload.download = 'monitor-dpf-event-' + sequence + '.csv';
+      } else {
+        archiveDownload.removeAttribute('href');
+        archiveDownload.removeAttribute('download');
+      }
+    };
+    archive.onchange = updateArchiveLink;
+    const refreshArchive = async () => {
+      const previous = archive.value;
+      archiveRefresh.disabled = true;
+      archive.disabled = true;
+      archiveDownload.hidden = true;
+      archiveDownload.style.display = 'none';
+      archiveDownload.removeAttribute('href');
+      try {
+        const response = await fetch('/dpf/events.json', {cache:'no-store'});
+        if (!response.ok) throw new Error('Brak archiwum');
+        const data = await response.json();
+        if (data.capacity !== 5 || !Array.isArray(data.events) || data.events.length > 5) throw new Error('Nieprawidłowa lista');
+        const events = data.events.filter(e => validSequence(e.sequence));
+        archive.replaceChildren();
+        const reason = {1:'checkpoint / zapis',2:'schłodzenie',3:'brak danych',4:'limit próbek'};
+        for (const e of events) {
+          const option = document.createElement('option');
+          option.value = String(e.sequence);
+          const duration = Number.isFinite(e.duration_s) && e.duration_s >= 0 ? Math.floor(e.duration_s / 60) + ' min ' + (e.duration_s % 60) + ' s' : 'nieznany czas';
+          option.textContent = 'Zdarzenie ' + e.sequence + ' | ' + duration + ' | ' + (reason[e.reason] || 'nieznany stan');
+          archive.append(option);
+        }
+        if (events.some(e => String(e.sequence) === previous)) archive.value = previous;
+        archive.disabled = events.length === 0;
+        archiveStatus.textContent = 'Archiwum: ' + events.length + '/5 zdarzeń szacowanych';
+        updateArchiveLink();
+      } catch (_) {
+        archive.replaceChildren();
+        archiveStatus.textContent = 'Nie udało się odczytać archiwum. Możesz pobrać ostatni zapis.';
+        updateArchiveLink();
+      } finally { archiveRefresh.disabled = false; }
+    };
+    archiveRefresh.onclick = refreshArchive;
     const trip = document.createElement('a'); trip.className = 'dpf-log-download'; trip.href = '/dpf/trip.csv';
     trip.download = 'monitor-dpf-drive.csv'; trip.textContent = 'Pobierz przejazd — ostatnie 10 min';
     const test = document.createElement('button'); test.className = 'dpf-log-download'; test.textContent = 'Utwórz TEST pamięci';
@@ -51,7 +102,8 @@ var e=globalThis,t=e.ShadowRoot&&(e.ShadyCSS===void 0||e.ShadyCSS.nativeShadow)&
     };
     const testLink = document.createElement('a'); testLink.className = 'dpf-log-download'; testLink.href = '/dpf/event-test.csv';
     testLink.download = 'monitor-dpf-TEST.csv'; testLink.textContent = 'Pobierz TEST — dane sztuczne';
-    section.append(status, refresh, link, trip, test, testLink); document.body.prepend(section);
+    section.append(status, refresh, link, archiveStatus, archiveRefresh, archive, archiveDownload, trip, test, testLink); document.body.prepend(section);
+    refreshArchive();
   };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', mount, {once:true}); else mount();
 })();

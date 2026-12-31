@@ -18,20 +18,27 @@ void EventRecorder::setup() {
   if (!event_ || !evidence_ || nvs_open("dpf_events",NVS_READWRITE,&nvs_)!=ESP_OK) { mark_failed(); return; }
   nvs_get_u32(nvs_,"boot",&boot_); ++boot_;
   nvs_set_u32(nvs_,"boot",boot_); nvs_commit(nvs_);
-  // Recover the newest committed event. NVS provides atomic blob updates.
-  for (const char *key : {"event0","event1"}) {
+  // Scan physical slots without moving or erasing legacy event0/event1.
+  for (size_t slot=0;slot<ARCHIVE_SLOTS;++slot) {
+    char key[16]; snprintf(key,sizeof(key),"event%u",unsigned(slot));
     size_t size=sizeof(Event);
-    if (nvs_get_blob(nvs_,key,event_,&size)==ESP_OK && size==sizeof(Event) && event_->magic==MAGIC && event_->count<=LIMIT) {
-      if (event_->sequence>sequence_) sequence_=event_->sequence;
-      if (!load_evidence_(*event_,evidence_)) memset(evidence_,0,sizeof(Evidence));
-      update_saved_summary_(*event_);
+    const auto rc=nvs_get_blob(nvs_,key,event_,&size);
+    if(rc==ESP_ERR_NVS_NOT_FOUND) { slot_usable_[slot]=true; continue; }
+    if(rc!=ESP_OK || size!=sizeof(Event) || !valid_event_(*event_)) {
+      // Do not overwrite an unreadable or unknown-format record.
+      ESP_LOGW("dpf_events","Archive slot %u unreadable; left untouched",unsigned(slot));
+      continue;
     }
+    slot_usable_[slot]=true;
+    if(event_->sequence>sequence_) sequence_=event_->sequence;
+    const bool evidence_valid=load_evidence_(slot,*event_,evidence_);
+    update_saved_summary_(slot,*event_,evidence_valid);
   }
   memset(event_,0,sizeof(Event));
   memset(evidence_,0,sizeof(Evidence));
   event_recorder=this;
   web_server_base::global_web_server_base->add_handler(this);
-  ESP_LOGI("dpf_events","Event recorder ready: 3 min prebuffer, 5 s sample, two persistent events");
+  ESP_LOGI("dpf_events","Event recorder ready: 3 min prebuffer, 5 s sample, five persistent events");
 }
 void EventRecorder::record_did(uint16_t did,const uint8_t *data,size_t length) {
   if (demo_) return;
@@ -68,9 +75,11 @@ EventRecorder::ContextRow EventRecorder::make_context_row_(uint32_t now) const {
   if (rpm_seen_ && uint32_t(now-rpm_ms_)<=15000) { x.rpm_q4=rpm_q4_; x.valid|=2; }
   return x;
 }
-bool EventRecorder::load_context_(const Event &saved, Context *context) {
+bool EventRecorder::load_context_(size_t slot,const Event &saved, Context *context) {
+  if(slot>=ARCHIVE_SLOTS) return false;
+  char key[16]; snprintf(key,sizeof(key),"context%u",unsigned(slot));
   size_t size=sizeof(Context);
-  return nvs_get_blob(nvs_,(saved.sequence&1)?"context1":"context0",context,&size)==ESP_OK &&
+  return nvs_get_blob(nvs_,key,context,&size)==ESP_OK &&
       size==offsetof(Context,rows)+saved.count*sizeof(ContextRow) && context->magic==CONTEXT_MAGIC && context->sequence==saved.sequence &&
       context->boot==saved.boot && context->count==saved.count;
 }
@@ -97,46 +106,75 @@ size_t EventRecorder::append_observation_(char *text, size_t capacity, const Con
     unsigned(observation.reset_marker),unsigned(observation.soot_drop_marker));
   return used;
 }
+bool EventRecorder::valid_event_(const Event &saved) {
+  return saved.magic==MAGIC && saved.sequence!=0 && saved.count>0 && saved.count<=LIMIT &&
+         saved.reason>=1 && saved.reason<=4;
+}
+bool EventRecorder::read_slot_(size_t slot,Event *saved) {
+  if(slot>=ARCHIVE_SLOTS) return false;
+  char key[16]; snprintf(key,sizeof(key),"event%u",unsigned(slot));
+  size_t size=sizeof(Event);
+  return nvs_get_blob(nvs_,key,saved,&size)==ESP_OK && size==sizeof(Event) && valid_event_(*saved);
+}
+size_t EventRecorder::choose_slot_() const {
+  size_t oldest=ARCHIVE_SLOTS;
+  for(size_t slot=0;slot<ARCHIVE_SLOTS;++slot) {
+    if(!slot_usable_[slot]) continue;
+    if(slot_sequence_[slot]==0) return slot; // do not evict before the archive is full
+    if(oldest==ARCHIVE_SLOTS || slot_sequence_[slot]<slot_sequence_[oldest]) oldest=slot;
+  }
+  return oldest;
+}
 void EventRecorder::save_(uint32_t reason) {
+  if(active_slot_>=ARCHIVE_SLOTS) return;
   event_->reason=reason;
-  const char *key=(event_->sequence&1) ? "event1" : "event0";
-  const esp_err_t error=nvs_set_blob(nvs_,key,event_,sizeof(Event));
-  esp_err_t evidence_error=ESP_OK;
-  if (error==ESP_OK && evidence_->magic==EVIDENCE_MAGIC) {
+  char key[16]; snprintf(key,sizeof(key),"event%u",unsigned(active_slot_));
+  // Commit the real base event first. Never allow a failed optional sidecar
+  // to make the event unavailable, and never retry in a different slot.
+  if(nvs_set_blob(nvs_,key,event_,sizeof(Event))!=ESP_OK || nvs_commit(nvs_)!=ESP_OK) {
+    ESP_LOGE("dpf_events","Event checkpoint failed; recent data remains RAM only");
+    checkpoint_=millis();
+    return;
+  }
+  bool evidence_valid=false;
+  if(evidence_->magic==EVIDENCE_MAGIC) {
     evidence_->count=event_->count;
-    evidence_error=nvs_set_blob(nvs_,(event_->sequence&1)?"evidence1":"evidence0",evidence_,sizeof(Evidence));
+    snprintf(key,sizeof(key),"evidence%u",unsigned(active_slot_));
+    evidence_valid=nvs_set_blob(nvs_,key,evidence_,sizeof(Evidence))==ESP_OK && nvs_commit(nvs_)==ESP_OK;
+    if(!evidence_valid) ESP_LOGW("dpf_events","Evidence checkpoint failed; base event is saved");
   }
-  if (error!=ESP_OK || evidence_error!=ESP_OK || nvs_commit(nvs_)!=ESP_OK) ESP_LOGE("dpf_events","Event checkpoint failed; recent data remains RAM only");
-  else {
-    update_saved_summary_(*event_);
-    // The old record and evidence are committed first. A failed optional
-    // write must not discard them or pretend context was saved.
-    if(context_ && context_->magic==CONTEXT_MAGIC) {
-      context_->count=event_->count;
-      if(nvs_set_blob(nvs_,(event_->sequence&1)?"context1":"context0",context_,offsetof(Context,rows)+event_->count*sizeof(ContextRow))!=ESP_OK ||
-         nvs_commit(nvs_)!=ESP_OK)
-        ESP_LOGW("dpf_events","Context checkpoint failed; base event is saved");
-    }
-    ESP_LOGI("dpf_events","Saved event %lu: %lu samples, reason=%lu",(unsigned long)event_->sequence,(unsigned long)event_->count,(unsigned long)reason);
+  update_saved_summary_(active_slot_,*event_,evidence_valid);
+  if(context_ && context_->magic==CONTEXT_MAGIC && evidence_valid) {
+    context_->count=event_->count;
+    snprintf(key,sizeof(key),"context%u",unsigned(active_slot_));
+    if(nvs_set_blob(nvs_,key,context_,offsetof(Context,rows)+event_->count*sizeof(ContextRow))!=ESP_OK ||
+       nvs_commit(nvs_)!=ESP_OK)
+      ESP_LOGW("dpf_events","Context checkpoint failed; base event is saved");
   }
+  ESP_LOGI("dpf_events","Saved event %lu: %lu samples, reason=%lu, slot=%u",
+           (unsigned long)event_->sequence,(unsigned long)event_->count,(unsigned long)reason,unsigned(active_slot_));
   checkpoint_=millis();
 }
-void EventRecorder::update_saved_summary_(const Event &saved) {
-  if (saved.magic!=MAGIC || saved.count==0 || saved.count>LIMIT || saved.sequence==0 ||
-      saved.reason<1 || saved.reason>4) return;
-  const size_t slot=saved.sequence&1U;
-  if (!saved_slots_[slot]) { saved_slots_[slot]=true; ++stored_event_count_; }
-  if (saved.sequence<summary_sequence_) return;
+void EventRecorder::update_saved_summary_(size_t slot,const Event &saved,bool evidence_valid) {
+  if(slot>=ARCHIVE_SLOTS || !valid_event_(saved)) return;
+  if(slot_sequence_[slot]==0) ++stored_event_count_;
+  slot_sequence_[slot]=saved.sequence;
+  if(saved.sequence<summary_sequence_) return;
   summary_sequence_=saved.sequence;
   last_saved_reason_=saved.reason;
   last_saved_boot_=saved.boot;
   last_saved_duration_s_=(saved.rows[saved.count-1].ms-saved.rows[0].ms)/1000;
   last_observation_=RegenObservation{};
-  if(evidence_ && evidence_->magic==EVIDENCE_MAGIC && evidence_->sequence==saved.sequence &&
+  if(evidence_valid && evidence_ && evidence_->magic==EVIDENCE_MAGIC && evidence_->sequence==saved.sequence &&
      evidence_->boot==saved.boot && evidence_->count==saved.count)
     last_observation_=summarize_(saved,*evidence_);
 }
 void EventRecorder::start_() {
+  active_slot_=choose_slot_();
+  if(active_slot_>=ARCHIVE_SLOTS || sequence_==std::numeric_limits<uint32_t>::max()) {
+    ESP_LOGE("dpf_events","No usable archive slot or sequence exhausted; existing events left untouched");
+    return;
+  }
   memset(event_,0,sizeof(Event)); event_->magic=MAGIC; event_->sequence=++sequence_; event_->boot=boot_;
   memset(evidence_,0,sizeof(Evidence));
   evidence_->magic=EVIDENCE_MAGIC; evidence_->sequence=event_->sequence; evidence_->boot=boot_;
@@ -206,9 +244,53 @@ void EventRecorder::loop() {
   if(reason!=1) { save_(reason); active_=false; hot_=false; }
   else if(now-checkpoint_>=60000) save_(1);
 }
+bool EventRecorder::parse_event_path_(std::string_view path,uint32_t &sequence) {
+  constexpr std::string_view prefix="/dpf/events/", suffix=".csv";
+  if(path.size()<=prefix.size()+suffix.size() || path.substr(0,prefix.size())!=prefix ||
+     path.substr(path.size()-suffix.size())!=suffix) return false;
+  const auto digits=path.substr(prefix.size(),path.size()-prefix.size()-suffix.size());
+  if(digits.size()>10 || digits.front()=='0') return false;
+  uint32_t value=0;
+  for(char digit:digits) {
+    if(digit<'0' || digit>'9') return false;
+    const uint32_t n=uint32_t(digit-'0');
+    if(value>(std::numeric_limits<uint32_t>::max()-n)/10) return false;
+    value=value*10+n;
+  }
+  sequence=value;
+  return true;
+}
+void EventRecorder::list_events_(web_server_idf::AsyncWebServerRequest *request,Event *scratch) {
+  struct Entry { uint32_t sequence, boot, count, reason, duration_s; };
+  std::array<Entry,ARCHIVE_SLOTS> entries{};
+  size_t count=0;
+  for(size_t slot=0;slot<ARCHIVE_SLOTS;++slot) if(read_slot_(slot,scratch)) {
+    entries[count++]={scratch->sequence,scratch->boot,scratch->count,scratch->reason,
+      (scratch->rows[scratch->count-1].ms-scratch->rows[0].ms)/1000};
+  }
+  // Five entries at most: bounded insertion sort without heap allocation.
+  for(size_t i=1;i<count;++i) {
+    const Entry e=entries[i];
+    size_t j=i;
+    while(j>0 && entries[j-1].sequence<e.sequence) { entries[j]=entries[j-1]; --j; }
+    entries[j]=e;
+  }
+  char text[1024];
+  size_t used=snprintf(text,sizeof(text),"{\"capacity\":5,\"events\":[");
+  for(size_t i=0;i<count;++i) {
+    const auto &e=entries[i];
+    used+=snprintf(text+used,sizeof(text)-used,"%s{\"sequence\":%lu,\"boot\":%lu,\"samples\":%lu,\"reason\":%lu,\"duration_s\":%lu}",
+      i?",":"",(unsigned long)e.sequence,(unsigned long)e.boot,(unsigned long)e.count,
+      (unsigned long)e.reason,(unsigned long)e.duration_s);
+  }
+  snprintf(text+used,sizeof(text)-used,"]}");
+  request->send(200,"application/json",text);
+}
 bool EventRecorder::canHandle(web_server_idf::AsyncWebServerRequest *request) const {
   char url[web_server_idf::AsyncWebServerRequest::URL_BUF_SIZE]; const auto path=request->url_to(url);
-  return (request->method()==HTTP_GET && (path=="/dpf/event.csv" || path=="/dpf/event-status" || path=="/dpf/trip.csv" || path=="/dpf/event-test.csv")) ||
+  uint32_t selected=0;
+  return (request->method()==HTTP_GET && (path=="/dpf/events.json" || parse_event_path_(std::string_view(path.c_str(),path.size()),selected) ||
+     path=="/dpf/event.csv" || path=="/dpf/event-status" || path=="/dpf/trip.csv" || path=="/dpf/event-test.csv")) ||
     (request->method()==HTTP_POST && (path=="/dpf/event-test-create" || path=="/dpf/event-test-restart"));
 }
 void EventRecorder::handleRequest(web_server_idf::AsyncWebServerRequest *request) {
@@ -226,7 +308,13 @@ void EventRecorder::handleRequest(web_server_idf::AsyncWebServerRequest *request
   // Read committed snapshots only: no lock in the CAN/UI path.
   auto *saved=static_cast<Event *>(heap_caps_malloc(sizeof(Event),MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT));
   if(!saved) { request->send(503,"text/plain","Insufficient memory"); return; }
+  if(path=="/dpf/events.json") {
+    list_events_(request,saved); heap_caps_free(saved); return;
+  }
+  uint32_t selected=0;
+  const bool selected_request=parse_event_path_(std::string_view(path.c_str(),path.size()),selected);
   uint32_t best=0;
+  size_t best_slot=ARCHIVE_SLOTS;
   if(is_test) {
     size_t size=sizeof(Event);
     if(nvs_get_blob(nvs_,"test_event",saved,&size)!=ESP_OK || size!=sizeof(Event) || saved->magic!=MAGIC || saved->reason!=100 || saved->count>LIMIT) {
@@ -235,23 +323,32 @@ void EventRecorder::handleRequest(web_server_idf::AsyncWebServerRequest *request
     best=1;
   }
   if(!is_test) {
-  for(const char *key:{"event0","event1"}) {
-    size_t size=sizeof(Event);
-    if(nvs_get_blob(nvs_,key,saved,&size)==ESP_OK && size==sizeof(Event) && saved->magic==MAGIC && saved->count<=LIMIT)
-      if(saved->sequence>best) best=saved->sequence;
-  }
-  if(!best) { heap_caps_free(saved); request->send(path=="/dpf/event-status"?200:404,"text/plain","Brak zapisanego zdarzenia. Zapis uruchamia sie automatycznie przy EGT3 >=450 C przez 15 s."); return; }
-  size_t size=sizeof(Event);
-  const auto read_result=nvs_get_blob(nvs_,(best&1)?"event1":"event0",saved,&size);
-  if(read_result!=ESP_OK || size!=sizeof(Event) || saved->magic!=MAGIC || saved->sequence!=best || saved->count>LIMIT) { heap_caps_free(saved); request->send(500,"text/plain","Invalid event snapshot"); return; }
+    for(size_t slot=0;slot<ARCHIVE_SLOTS;++slot) if(read_slot_(slot,saved)) {
+      if((selected_request && saved->sequence==selected) || (!selected_request && saved->sequence>best)) {
+        best=saved->sequence; best_slot=slot;
+        if(selected_request) break;
+      }
+    }
+    if(!best) {
+      heap_caps_free(saved);
+      request->send(path=="/dpf/event-status"?200:404,"text/plain",
+          selected_request ? "Zdarzenie nie jest juz dostepne; odswiez liste." :
+          "Brak zapisanego zdarzenia. Zapis uruchamia sie automatycznie przy EGT3 >=450 C przez 15 s.");
+      return;
+    }
+    // A slot can be overwritten while a request scans NVS. Check identity
+    // again, and never return a newer event under an older event's filename.
+    if(!read_slot_(best_slot,saved) || saved->sequence!=best) {
+      heap_caps_free(saved); request->send(409,"text/plain","Zapis zmienil sie; odswiez liste."); return;
+    }
   }
   if(path=="/dpf/event-status") {
     RegenObservation observation;
     auto *status_details=static_cast<Evidence *>(heap_caps_malloc(sizeof(Evidence),MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT));
-    const bool known=status_details && load_evidence_(*saved,status_details);
+    const bool known=status_details && load_evidence_(best_slot,*saved,status_details);
     if(known) observation=summarize_(*saved,*status_details);
     heap_caps_free(status_details);
-    char text[640]; snprintf(text,sizeof(text),"Zdarzenie %lu, probki %lu. Stan %lu (1=zapis/checkpoint, 2=schlodzenie, 3=utrata danych, 4=limit). %s W pamieci: %lu/2; czas zapisu: %lu s. Reset dystansu: %s. Spadek obu odczytow sadzy: %s (obserwacje, nie status ECU).",
+    char text[640]; snprintf(text,sizeof(text),"Zdarzenie %lu, probki %lu. Stan %lu (1=zapis/checkpoint, 2=schlodzenie, 3=utrata danych, 4=limit). %s W pamieci: %lu/5; czas zapisu: %lu s. Reset dystansu: %s. Spadek obu odczytow sadzy: %s (obserwacje, nie status ECU).",
       (unsigned long)saved->sequence,(unsigned long)saved->count,(unsigned long)saved->reason,
       saved->boot!=boot_ && saved->reason==1 ? "Przerwane restartem/zasilaniem; dostepny ostatni checkpoint." : "",
       (unsigned long)stored_event_count_,(unsigned long)last_saved_duration_s_,
@@ -261,9 +358,9 @@ void EventRecorder::handleRequest(web_server_idf::AsyncWebServerRequest *request
   }
   auto *details=static_cast<Evidence *>(heap_caps_malloc(sizeof(Evidence),MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT));
   if(!details) { heap_caps_free(saved); request->send(503,"text/plain","Insufficient evidence memory"); return; }
-  const bool extended=!is_test && load_evidence_(*saved,details);
+  const bool extended=!is_test && load_evidence_(best_slot,*saved,details);
   auto *context=extended ? static_cast<Context *>(heap_caps_malloc(sizeof(Context),MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT)) : nullptr;
-  const bool context_available=context && load_context_(*saved,context);
+  const bool context_available=context && load_context_(best_slot,*saved,context);
   // Keep old v1/v2 and TEST export unchanged without a matching sidecar.
   const size_t capacity=16384+saved->count*320;
   auto *text=static_cast<char *>(heap_caps_malloc(capacity,MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT));
@@ -313,7 +410,11 @@ void EventRecorder::handleRequest(web_server_idf::AsyncWebServerRequest *request
   heap_caps_free(details);
   heap_caps_free(saved);
   auto *response=request->beginResponse(200,"text/csv",reinterpret_cast<const uint8_t *>(text),used);
-  response->addHeader("Content-Disposition",is_test ? "attachment; filename=monitor-dpf-TEST.csv" : "attachment; filename=monitor-dpf-event.csv"); response->addHeader("Cache-Control","no-store");
+  char filename[96];
+  if(selected_request) snprintf(filename,sizeof(filename),"attachment; filename=monitor-dpf-event-%lu.csv",(unsigned long)best);
+  response->addHeader("Content-Disposition",is_test ? "attachment; filename=monitor-dpf-TEST.csv" :
+      (selected_request ? filename : "attachment; filename=monitor-dpf-event.csv"));
+  response->addHeader("Cache-Control","no-store");
   request->send(response); heap_caps_free(text);
 }
 void EventRecorder::create_test_() {
@@ -370,9 +471,11 @@ void EventRecorder::download_trip_(web_server_idf::AsyncWebServerRequest *reques
   response->addHeader("Content-Disposition","attachment; filename=monitor-dpf-drive.csv"); response->addHeader("Cache-Control","no-store");
   request->send(response); heap_caps_free(text);
 }
-bool EventRecorder::load_evidence_(const Event &saved,Evidence *details) {
+bool EventRecorder::load_evidence_(size_t slot,const Event &saved,Evidence *details) {
+  if(slot>=ARCHIVE_SLOTS) return false;
+  char key[16]; snprintf(key,sizeof(key),"evidence%u",unsigned(slot));
   size_t size=sizeof(Evidence);
-  return nvs_get_blob(nvs_,(saved.sequence&1)?"evidence1":"evidence0",details,&size)==ESP_OK &&
+  return nvs_get_blob(nvs_,key,details,&size)==ESP_OK &&
       size==sizeof(Evidence) && details->magic==EVIDENCE_MAGIC && details->sequence==saved.sequence &&
       details->boot==saved.boot && details->count==saved.count && details->changes_count<=CHANGES;
 }

@@ -5,6 +5,7 @@
 #include <array>
 #include <atomic>
 #include <mutex>
+#include <string_view>
 #include "regen_observation.h"
 
 namespace esphome::dpf_log_archive {
@@ -30,7 +31,7 @@ class EventRecorder : public Component, public web_server_idf::AsyncWebHandler {
   bool canHandle(web_server_idf::AsyncWebServerRequest *request) const override;
   void handleRequest(web_server_idf::AsyncWebServerRequest *request) override;
  private:
-  static constexpr size_t CHANNELS=7, PRE=36, LIMIT=900;
+  static constexpr size_t CHANNELS=7, PRE=36, LIMIT=900, ARCHIVE_SLOTS=5;
   struct Row { uint32_t ms; uint32_t raw[CHANNELS]; uint16_t valid; };
   struct Event { uint32_t magic, sequence, boot, reason, count; Row rows[LIMIT]; };
   static constexpr uint32_t MAGIC=0x44504631;
@@ -62,7 +63,7 @@ class EventRecorder : public Component, public web_server_idf::AsyncWebHandler {
   RegenObservation last_observation_{}, live_observation_{};
   ObservationPhase live_phase_{ObservationPhase::UNAVAILABLE};
   ContextRow make_context_row_(uint32_t now) const;
-  bool load_context_(const Event &saved, Context *context);
+  bool load_context_(size_t slot, const Event &saved, Context *context);
   static ObservationSample observation_sample_(const Row &r, const EvidenceRow &x);
   static RegenObservation summarize_(const Event &saved, const Evidence &details);
   static size_t append_observation_(char *text, size_t capacity, const ContextRow &context,
@@ -75,7 +76,7 @@ class EventRecorder : public Component, public web_server_idf::AsyncWebHandler {
   uint8_t alarm_state_{0}, alarm_reason_{0};
   EvidenceRow make_evidence_row_(const Row &row);
   void append_change_(const AlarmChange &change);
-  bool load_evidence_(const Event &saved, Evidence *details);
+  bool load_evidence_(size_t slot, const Event &saved, Evidence *details);
   Event *event_{nullptr};
   std::array<Row,PRE> pre_{};
   size_t pre_head_{0}, pre_count_{0};
@@ -91,10 +92,18 @@ class EventRecorder : public Component, public web_server_idf::AsyncWebHandler {
   std::atomic<bool> test_requested_{false};
   std::atomic<bool> restart_requested_{false};
   uint32_t restart_at_{0};
-  std::array<bool,2> saved_slots_{};
+  // Physical slots are independent of sequence parity; legacy event0/event1 are left in place.
+  std::array<bool,ARCHIVE_SLOTS> slot_usable_{};
+  std::array<uint32_t,ARCHIVE_SLOTS> slot_sequence_{};
+  size_t active_slot_{ARCHIVE_SLOTS};
+  static bool valid_event_(const Event &saved);
+  bool read_slot_(size_t slot, Event *saved);
+  size_t choose_slot_() const;
+  static bool parse_event_path_(std::string_view path, uint32_t &sequence);
+  void list_events_(web_server_idf::AsyncWebServerRequest *request, Event *scratch);
   uint32_t stored_event_count_{0}, summary_sequence_{0};
   uint32_t last_saved_duration_s_{0}, last_saved_reason_{0}, last_saved_boot_{0};
-  void update_saved_summary_(const Event &saved);
+  void update_saved_summary_(size_t slot, const Event &saved, bool evidence_valid);
   void create_test_();
   void download_trip_(web_server_idf::AsyncWebServerRequest *request);
   void start_();

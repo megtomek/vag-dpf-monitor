@@ -18,7 +18,7 @@
 | DPF | Sadza obliczona, pasek 0–24 g, alarm i napięcie ECU |
 | TEMP | EGT3 i dostępne kanały; numer nie ustala fizycznego miejsca czujnika |
 | FILTR | Pozostałe odczyty filtra, w tym dystans |
-| HIST | Do dwóch zdarzeń NVS, czas i powód zakończenia najnowszego zapisu, nie całkowity licznik regeneracji ECU |
+| HIST | Do pięciu zdarzeń NVS, czas i powód zakończenia najnowszego zapisu, nie całkowity licznik regeneracji ECU |
 | USTAW | Profil, jasność, DEMO, sieć, automatyczne przełączanie kart |
 
 Kreski oznaczają brak świeżych/obsługiwanych danych, nie zero. Podsumowanie po dotknięciu HIST z PR #18 nie jest jeszcze w `main`; sprawdź wersję przed zgłoszeniem braku funkcji.
@@ -61,3 +61,7 @@ Pobieraj na postoju, zapisz datę, commit/wersję i warunki. Oryginały trzymaj 
 | Zdarzenie przerwane | Sprawdź powód; checkpoint po restarcie nie jest dowodem skutecznego zakończenia ECU |
 
 Przy błędzie instalacji lub problemie z autem odłącz monitor i wyjaśnij przyczynę. Nie zmieniaj progów lub mapy DID na podstawie pojedynczego odczytu.
+
+### Archiwum zdarzeń DPF
+
+W panelu WWW/AP odśwież archiwum, wybierz numer zdarzenia i pobierz wybrane CSV (nazwa zawiera numer zdarzenia). Pobranie nie usuwa rekordu. Każde zdarzenie może mieć niepełny zapis, np. po restarcie, i nie jest potwierdzeniem regeneracji ECU. Po zapełnieniu pięciu slotów kolejne zdarzenie zastąpi najstarsze. Zapisane wcześniej pliki na telefonie/PC nie są przez monitor usuwane.

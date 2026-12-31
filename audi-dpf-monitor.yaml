@@ -606,11 +606,11 @@ interval:
                 lv_label_set_text(id(regen_history_title_label), "HISTORIA DPF — SZACOWANA");
                 lv_label_set_text(id(regen_history_count_caption), "ZAPISANE ZDARZENIA");
                 lv_label_set_text(id(regen_history_duration_caption), "OSTATNI ZAPIS");
-                lv_label_set_text(id(regen_history_footer_label), "Pamięć: 2 zapisy; czas zawiera rozgrzewanie.");
+                lv_label_set_text(id(regen_history_footer_label), "Pamięć: 5 zapisów; czas zawiera rozgrzewanie.");
               }
               const auto *recorder = esphome::dpf_log_archive::event_recorder;
               const uint32_t stored = recorder != nullptr ? recorder->stored_event_count() : 0;
-              history_count_text = esphome::str_sprintf("%lu", static_cast<unsigned long>(stored));
+              history_count_text = esphome::str_sprintf("%lu/5", static_cast<unsigned long>(stored));
               history_duration_text = stored == 0 ? "-- min" : esphome::str_sprintf(
                   "%lu min", static_cast<unsigned long>((recorder->last_saved_duration_s() + 30) / 60));
               history_status_text = "BRAK ZAPISANYCH ZDARZEŃ";
@@ -635,7 +635,7 @@ interval:
                 }
               }
               // Markers refer to the latest committed observation, not an ECU-confirmed cycle.
-              const char *footer = "Pamięć: 2 zapisy; czas zawiera rozgrzewanie.";
+              const char *footer = "Pamięć: 5 zapisów; czas zawiera rozgrzewanie.";
               if (stored != 0 && recorder != nullptr) {
                 if (recorder->last_reset_observed() && recorder->last_soot_drop_observed())
                   footer = "Zaobserwowano: reset dystansu i spadek sadzy";

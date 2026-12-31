@@ -2,6 +2,12 @@
 
 Wersje wskazują źródła w GitHubie. Nie oznaczają automatycznego wgrania na urządzenie.
 
+## Niewydane — archiwum pięciu zdarzeń, 31.12.2026
+
+- Zwiększono liczbę trwałych slotów z dwóch do pięciu bez migracji lub czyszczenia wcześniejszych dwóch rekordów. Jeden slot na zdarzenie, niezależnie od liczby checkpointów; pełne archiwum zastępuje najstarszy zapis.
+- Panel WWW/AP: odświeżanie listy, wybór i pobranie dowolnego zachowanego CSV po numerze. Nowsze zdarzenie nie może zostać pobrane jako starsze. Pobieranie ostatniego i oddzielny TEST pozostają.
+- HIST liczy zajęte sloty (0–5). Brak zmian progów, partycji, zapytań ECU i algorytmu alarmu. Weryfikacja sprzętowa oczekuje.
+
 ## Niewydane — obserwacje regeneracji, 31.12.2026
 
 - Do CSV dodano świeże odczyty ciśnienia różnicowego DPF i RPM oraz znaczniki resetu dystansu, spadku obu odczytów sadzy i fazę termiczną.

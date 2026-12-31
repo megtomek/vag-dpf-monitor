@@ -12,7 +12,7 @@ Samodzielny monitor filtra cząstek stałych do eksperymentów z diagnostyką VA
 - Sadza obliczona/zmierzona, różnica ciśnień, EGT3, dystans od regeneracji i napięcie raportowane przez ECU. [Tabela parametrów](PARAMETER_REFERENCE.md) opisuje zakres potwierdzenia.
 - Pasek sadzy **0–24 g**; to skala prezentacji, nie próg sterownika.
 - Szacowany alarm: EGT3 ≥550°C przez 30 s; wygaszenie po <450°C przez 60 s. Utrata świeżych danych oznacza brak oceny.
-- Dwa trwałe zdarzenia w NVS; około 10 minut przejazdu i logów w RAM; pobieranie CSV/TXT przez panel.
+- Do pięciu ostatnich zdarzeń termicznych w NVS, wybór i pobranie każdego CSV przez panel; około 10 minut przejazdu i logów w RAM.
 - Zapamiętywane tryby router Wi-Fi → własny AP → radio wyłączone. Odczyty i zapis nie wymagają Wi-Fi.
 - Wybór profilu, jasność, DEMO i natywne OTA ESPHome po pierwszym wgraniu USB.
 

@@ -20,7 +20,7 @@ Five pages: DPF, TEMP, FILTR, HIST and USTAW. Readouts include calculated/measur
 
 The estimated warning starts at EGT3 ≥550°C for 30 s and clears below 450°C for 60 s. Stale data makes the estimate unavailable; clearing the warning does not prove a completed ECU regeneration. Trends are recorded for analysis only.
 
-Two event snapshots are retained in NVS; approximately ten minutes of drive data and system logs are in RAM. Download CSV/TXT through the panel. Router Wi-Fi, AP-only and radio-off modes survive restart. Device readings and recording work without Wi-Fi. DEMO is simulated. Service regeneration is not initiated.
+Up to five thermal event snapshots are retained in NVS; approximately ten minutes of drive data and system logs are in RAM. Choose and download each archived event CSV, or download the RAM CSV/TXT, through the panel. Router Wi-Fi, AP-only and radio-off modes survive restart. Device readings and recording work without Wi-Fi. DEMO is simulated. Service regeneration is not initiated.
 
 ## Getting started
 
